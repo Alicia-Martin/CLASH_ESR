@@ -7,6 +7,7 @@ import numpy as np
 from esr.fitting.sympy_symbols import *
 
 from esr.esd import ExcessSurfaceDensity
+# from esr.esd_2 import ExcessSurfaceDensity
 import sys
 import pickle
 import matplotlib.pyplot as plt
@@ -22,7 +23,7 @@ from quadax import quadgk
 
 
 class WLLikelihood(Likelihood):
-    def __init__(self, data_file, run_name, data_dir=None, fn_set = 'core_maths', keep_nans = False, physicalize = False):
+    def __init__(self, data_file, run_name, data_dir=None, fn_set = 'core_maths', keep_nans = False, physicalize = False, use_clipping=False):
         """Likelihood class used to fit a function directly using a Gaussian likelihood
  
         # """
@@ -39,6 +40,7 @@ class WLLikelihood(Likelihood):
 
         #Load data
         # Read the file
+        print('data_file', data_file)
         with open(data_file, 'r') as file:
             lines = file.readlines()
 
@@ -54,6 +56,9 @@ class WLLikelihood(Likelihood):
             self.xvar = jnp.array(list(map(float, lines[0].split())))[no_nans]
             self.yerr = jnp.array(list(map(float, lines[2].split())))[no_nans]
 
+        # self.yvar = self.yvar / 100
+        # self.yerr = self.yerr / 100
+
         # print(data_file)
         # print('xvar', len(self.xvar)/9)
         # sys.exit()
@@ -61,6 +66,7 @@ class WLLikelihood(Likelihood):
         # print('yerr', self.yerr)
             
         self.physicalize = physicalize
+        self.use_clipping = use_clipping
 
         super().__init__(data_file, data_file, run_name, data_dir=data_dir, fn_set = fn_set)
         self.ylabel = r'$y$'    # for plotting
@@ -195,7 +201,8 @@ class WLLikelihood(Likelihood):
 
         # print(eq_numpy(0.5682318, 10.65178197, 18.75110151))
         # a = [-2, 1]
-        eds = ExcessSurfaceDensity.calculate(xvar, eq_numpy, params=a)
+        
+        eds = ExcessSurfaceDensity.calculate(xvar, eq_numpy, params=a, use_cliping=self.use_clipping)
         # print(eds)
         # sys.exit()
         # jax.debug.print('{x}, {y}', x = eds, y=a)
@@ -211,6 +218,8 @@ class WLLikelihood(Likelihood):
         def combined_params(params, global_params, global_index):
             # Initialize the global local array
             combined_params = jnp.zeros(len(global_params) + len(params), dtype=global_params.dtype)
+            # jax.debug.print('combined {x}', x = combined_params)
+            # print(combined_params.shape, global_params.shape, params.shape, global_index)
             
             # put the global params in the right place
             global_index_array = jnp.array(global_index)
@@ -235,7 +244,7 @@ class WLLikelihood(Likelihood):
             # decrease = check_decreasing_function(a)
             # negloglike = jax.lax.cond(decrease, lambda: 0.0, lambda: jnp.inf)
             # jax.debug.print('decrease {x} {decrease}', x = a, decrease=decrease)
-
+            # jax.debug.print('a {negloglike}', negloglike=a)
             ypred = self.get_pred(a, xvar, eq_numpy)
             # jax.debug.print('ypred {ypred}, yvar {yvar}, yerr {yerr}', ypred=ypred, yvar=yvar, yerr=yerr)
             #check that the density is positive
@@ -247,6 +256,8 @@ class WLLikelihood(Likelihood):
             nll = neg_log_gaussian(ypred, yvar, yerr)
             nll = jnp.sum(nll)
 
+            # jax.debug.print('negloglike {negloglike}', negloglike=nll)
+
             negloglike += nll
             # jax.debug.print('negloglike {negloglike}', negloglike=negloglike)
             # sys.exit()
@@ -257,14 +268,13 @@ class WLLikelihood(Likelihood):
             return jax.hessian(f_loss)
         
         elif value == 'evaluate':
-            return f_loss
-        
+            return jax.jit(f_loss)
+
         elif value == 'grad':
             return jax.grad(f_loss)
 
         else:
             return jax.jit(jax.value_and_grad(f_loss))
-    
     
     def get_wrapped_like(self, loss_template, signs=None):
         
@@ -304,9 +314,15 @@ class WLLikelihood(Likelihood):
             else:
                 p = x.copy()
                 try:
-                    p[:len(signs)] = [s * 10**xi for s, xi in zip(signs, p)]
+                    # p[:len(signs)] = [s * 10**xi for s, xi in zip(signs, p)]
+                    # print(p)
+                    p[:len(signs)] = [s * 10**xi if s != 0 else xi for s, xi in zip(signs, p)]
+                    # print('p', p)
                 except:
-                    p = p.at[:len(signs)].set([s * 10**xi for s, xi in zip(signs, p[:len(signs)])])
+                    # print(p)
+                    p = p.at[:len(signs)].set([s * 10**xi if s != 0 else xi for s, xi in zip(signs, p[:len(signs)])])
+                    # print('p', p)
+                    # p = p.at[:len(signs)].set([s * 10**xi for s, xi in zip(signs, p[:len(signs)])])
 
             # if check_divergences(p):
             #     # print('here')
@@ -316,6 +332,8 @@ class WLLikelihood(Likelihood):
             #     loss = (jnp.inf, jnp.zeros(len(p)))
 
             # p = [1., 0.]
+            # print('p', p, 'global_params', global_params, 'global_index', global_index)
+            # quit()
             loss = loss_template(p, xvar, yvar, yerr, global_params, global_index)
 
             # print('loss', loss)
