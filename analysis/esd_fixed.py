@@ -1,75 +1,15 @@
-"""Corrected ExcessSurfaceDensity integration, replacing esr/esd.py's ExcessSurfaceDensity.
+"""ExcessSurfaceDensity on a sqrt(r) grid, with validity checks; replaces esr/esd.py's ExcessSurfaceDensity.
 
-Fixes three distinct, independently-verified numerical failure modes found by auditing
-results_fixed_match/ (see notes.md for the full investigation and the history of grid
-designs tried, including two -- a near-zero/near-R seamed grid and a cosine/Chebyshev
-grid -- that were tried and REJECTED because they fixed one problem while quietly
-breaking another; see "the seam lesson" below):
+1. Small-r collapse: the integrals are gridded uniformly in sqrt(r), which puts points near r = 0
+   where steep profiles change fastest, while still covering out to R.
+2. Large-r and near-R resolution: no seams or mixed spacings (they break the trapezoid rule's error
+   cancellation for smooth profiles); plain sqrt(r) spacing with a large default num_points (5000).
+3. Poles at the inner integration boundary: the density is probed at MIN_INTEGRATION_RADIUS and
+   100*MIN_INTEGRATION_RADIUS; a ratio above POLE_GUARD_MAX_RATIO (1e8, local slope steeper than
+   r^-4) is not a credible cusp and the evaluation returns inf.
 
-1. SMALL-r COLLAPSE. Functions like pow(Abs(a0), pow(Abs(a1), x)) can make the density
-   profile collapse from >1e15 to O(1) within <2% of the radial range once a1 is small
-   enough. The original first-term grid (np.linspace(MIN_INTEGRATION_RADIUS, R, N),
-   evenly spaced in r) puts almost none of its N points inside that collapse -- the
-   optimiser was free to make it arbitrarily narrow and get an arbitrarily wrong (and
-   falsely GOOD) integral. Verified: at num_points=120, one such function's reported
-   negloglike=80.53; the true value (adaptive quadrature) is >3.4e8. FIX: grid the
-   first-term integral uniformly in sqrt(r) instead of r -- this concentrates points
-   near r=0 while keeping full coverage out to R.
-
-2. LARGE-r UNDER-RESOLUTION (second term) and NEAR-DATA-POINT UNDER-RESOLUTION (first
-   term, near its own R endpoint) are the SAME disease as (1), just showing up at the
-   other end of the domain: sqrt spacing buys density near r=0 by spending less near
-   the far edge of whatever range it covers, and the far edge matters too (a narrow
-   feature parked right at R, one of the actual data radii, changes the prediction and
-   is exactly where an optimiser would want to hide one). THE SEAM LESSON: the first
-   attempt to fix this added a *second*, separately-spaced sub-grid near R (or, in a
-   second attempt, used a single cosine/Chebyshev-spaced grid dense at both ends).
-   Both fixed the near-R bump problem -- and both silently made a plain, physically
-   ordinary steep cusp (rho~a0/r**3) dramatically WORSE at large R (54% and 104% error
-   respectively, vs ~5-60% for plain sqrt depending on R -- see notes.md for the full
-   numbers). Root cause: any grid with an uneven point-density profile (a seam, or a
-   deliberately sparse middle) can disrupt the trapezoid rule's usual partial error
-   cancellation between neighbouring intervals for a SMOOTH, log-uniformly-spread
-   integrand -- this is a real, verified phenomenon (see the "combining grids" numbers
-   in notes.md), not a hypothetical one. FIX ACTUALLY ADOPTED: no seam, no second
-   shape -- just plain uniform-in-sqrt(r) spacing (same as (1)) at a higher default
-   num_points. Cost is negligible either way (JAX dispatch overhead dominates at these
-   array sizes: 0.82ms/eval at N=500 vs 0.96ms/eval at N=5000 for a 10-radius array),
-   so there is no real reason not to just use more points instead of a cleverer shape.
-   Verified: rho~a0/r**3 at R=3.685 (the worst case found) goes from 60% error at
-   N=500 to 0.02% at N=30000; N=5000 (the default here) gets both this case (~1%) and
-   a narrow synthetic bump parked right at a data radius (~3.5% at bump-width=0.0003,
-   vs 22-70% for the seamed/cosine alternatives at the same width) to a good place
-   simultaneously, with no seam-related regression on anything else tested.
-   Residual risk: an adversarially narrow-enough feature ANYWHERE can still in
-   principle evade any finite N -- this raises the bar a great deal, it does not
-   remove the bar. See notes.md for the general argument (no fixed, non-adaptive grid
-   can be proven complete against an actively-searching optimiser).
-
-3. POLE-AT-INTEGRATION-BOUNDARY EXPLOIT. Functions with a genuine pole (e.g.
-   1/(a0+x)) can have their pole pulled to sit an ULP-scale distance from
-   MIN_INTEGRATION_RADIUS (confirmed down to 1 part in 1e16-1e17 -- right at
-   float64's precision limit). This is NOT a discretisation error: the resulting
-   negloglike is a real, smooth, reproducible local minimum (verified by direct fine
-   scan), but it's exploiting the trapezoid rule's fixed, non-infinitesimal weighting
-   of its own boundary point to inject an artificial, freely-tunable rescaling of the
-   ENTIRE predicted profile -- nothing to do with the genuine mathematical content of
-   the function, and nothing to do with any actual observed data point (the pole
-   sits ~4e5x closer to the origin than the nearest real measurement). No amount of
-   quadrature refinement fixes this (a pole is genuinely infinite there); it needs to
-   be excluded by construction. FIX: before integrating, probe the density at
-   MIN_INTEGRATION_RADIUS and at MARGIN*MIN_INTEGRATION_RADIUS (MARGIN=100, i.e. still
-   a wildly non-physical radius, 1e-4 by default). Their ratio is 1 for a flat
-   profile and MARGIN**p for a genuine power-law cusp rho~r^-p; even an extremely
-   steep (unphysical) p=3 cusp gives ratio~1e6. A ratio above POLE_GUARD_MAX_RATIO
-   (default 1e8, i.e. requiring an effective local power-law index >4 right at the
-   edge of the integration domain) is not a physically credible cusp -- it's this
-   exploit -- and the whole evaluation is flagged invalid (returns inf, same
-   contract as the existing check_density() invalid-density path). NOTE: this guard's
-   two fixed probe points (RMIN, 100*RMIN) do NOT catch general small-r collapses
-   located further out (verified blind spot) -- it is not a substitute for (1)/(2),
-   only a complement, for the specific case of a literal, irreducible mathematical
-   pole that no amount of resolution can fix.
+No fixed grid is complete against an optimiser searching for narrow features; results are checked
+against adaptive quadrature (quad_verify.py).
 
 Drop-in replacement: same call signature as esr.esd.ExcessSurfaceDensity.calculate.
 """
@@ -145,7 +85,7 @@ class ExcessSurfaceDensityFixed:
         outward; an increase means a hidden bump or pole is sitting somewhere away
         from the origin (e.g. a mid-domain pole that never flips sign, so it trips
         neither the negative-density nor the infinite-value check -- verified blind
-        spot, see notes.md). Free check: reuses the first-term density values
+        spot). Free check: reuses the first-term density values
         already computed for the integral itself, no extra evaluations. MONOTONICITY_TOL
         allows for ordinary floating-point noise without flagging it as a real increase.
         """

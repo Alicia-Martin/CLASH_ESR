@@ -6,6 +6,7 @@ import sys
 from mpi4py import MPI
 from scipy.optimize import minimize
 import itertools
+import jax
 import jax.numpy as jnp
 from scipy.optimize import minimize as minimize_scipy
 from scipy.optimize import basinhopping
@@ -504,6 +505,10 @@ def optimise_fun(fcn_i, likelihood, tmax, pmin, pmax, comp=0, try_integration=Fa
     try:
         fcn_i, eq = likelihood.run_sympify(fcn_i, tmax=tmax, try_integration=try_integration)
 
+        # functions that simplify to oo, zoo or nan are not valid densities (and cannot be lambdified to jax)
+        if eq.has(sympy.oo, -sympy.oo, sympy.zoo, sympy.nan):
+            return np.inf, params, 0, 0, False
+
         if ("a0" in fcn_i)==False and not likelihood.physicalize:
             eq_numpy = sympy.lambdify(x, eq, modules=["jax"])
 
@@ -627,7 +632,8 @@ def optimise_fun(fcn_i, likelihood, tmax, pmin, pmax, comp=0, try_integration=Fa
         if use_jac:
             loss_template = likelihood.get_loss(eq_numpy)
         else:
-            loss_template = likelihood.get_loss(eq_numpy, value='evaluate')
+            # get_loss(value='evaluate') is not jitted: jit it here (same values, faster)
+            loss_template = jax.jit(likelihood.get_loss(eq_numpy, value='evaluate'))
         chi2_fcn = likelihood.get_wrapped_like(loss_template)
 
         # grad_template = likelihood.get_loss(eq_numpy, value = 'grad')
@@ -778,12 +784,13 @@ def optimise_fun(fcn_i, likelihood, tmax, pmin, pmax, comp=0, try_integration=Fa
             if test_success and (not res['success']):
                 continue
 
-            if np.isinf(res['fun']):
+            if not np.isfinite(res['fun']):
                 inf_count += 1
 
             # Failure if first 50 all give inf
             
-            if inf_count==1000 and np.isinf(chi2_min):
+            # Nelder-Mead gives up after 50 starts with no valid fit
+            if inf_count == (50 if method == 'Nelder-Mead' else 1000) and np.isinf(chi2_min):
                 break
 
             # Reset count if log-like improves by 2
@@ -848,14 +855,20 @@ def optimise_fun(fcn_i, likelihood, tmax, pmin, pmax, comp=0, try_integration=Fa
         try:
             if chi2_min < 1.e100:
                 if flag_three:
-                    params = np.pad(np.array(best.x), (0, max_param-len(best.x)))
+                    vals = np.array(best.x)
                 else:
                     # params = np.pad(10.**np.array(best.x), (0, max_param-len(best.x))) * mult_arr_best
-                    params = np.array([
+                    vals = np.array([
                         10**v * s if s != 0 else v
                         for v, s in zip(best.x, mult_arr_best[:len(best.x)])
                     ])
-                    params = np.pad(params, (0, max_param - len(params)))
+                # same layout as the non-timeout path: with physicalize, rho0 and rs go in the last two slots
+                params = np.zeros(max_param)
+                if likelihood.physicalize:
+                    params[:nparam] = vals[:nparam]
+                    params[-2:] = vals[nparam:nparam + 2]
+                else:
+                    params[:len(vals)] = vals
                 chi2_i = chi2_min
             else:
                 chi2_i = np.nan
@@ -1014,7 +1027,7 @@ def main(comp, likelihood, tmax=120, pmin=0, pmax=3, print_frequency=50, try_int
                                                     Nconv=Nconv)
                     
                     #Choose the best of the two
-                    choose = jnp.argmin(jnp.array([chi2[i], chi2NM ]))
+                    choose = 1 if chi2NM < chi2[i] or (np.isnan(chi2[i]) and not np.isnan(chi2NM)) else 0  # never pick a nan over a finite fit
                     if choose ==1:
                         chi2[i] = chi2NM
                         params[i,:] = paramsNM
@@ -1054,7 +1067,7 @@ def main(comp, likelihood, tmax=120, pmin=0, pmax=3, print_frequency=50, try_int
                                                         Nconv=Nconv)
                         
                         #Choose the best of the two
-                        choose = jnp.argmin(jnp.array([chi2[i], chi2NM ]))
+                        choose = 1 if chi2NM < chi2[i] or (np.isnan(chi2[i]) and not np.isnan(chi2NM)) else 0  # never pick a nan over a finite fit
                         if choose ==1:
                             chi2[i] = chi2NM
                             params[i,:] = paramsNM

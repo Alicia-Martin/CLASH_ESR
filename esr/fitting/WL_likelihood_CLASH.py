@@ -19,12 +19,16 @@ from scipy.optimize import fsolve
 import jax.numpy as jnp
 from jax.scipy.linalg import solve_triangular
 
-from quadax import quadgk
+try:
+    from quadax import quadgk   # only used by M_delta
+except ImportError:
+    quadgk = None
 
 
 
 class WLLikelihood(Likelihood):
-    def __init__(self, data_file, cov_file, run_name, data_dir=None, fn_set = 'core_maths', keep_nans = False, physicalize = False, use_clipping=False):
+    def __init__(self, data_file, cov_file, run_name, data_dir=None, fn_set = 'core_maths', keep_nans = False, physicalize = False, use_clipping=False,
+                 integrator='esd', num_points=None):
         """Likelihood class used to fit a function directly using a Gaussian likelihood
  
         # """
@@ -64,6 +68,24 @@ class WLLikelihood(Likelihood):
             
         self.physicalize = physicalize
         self.use_clipping = use_clipping
+        # integrator='esd'  : esr.esd.ExcessSurfaceDensity (linear grid; default)
+        # integrator='sqrt' : esd_fixed.ExcessSurfaceDensity (sqrt grid, CLASH results), num_points points
+        self.integrator = integrator
+        self.num_points = num_points
+        if integrator == 'sqrt':
+            # esd_fixed.py may live in esr/fitting/, esr/ or the repository root
+            try:
+                from esr.fitting.esd_fixed import ExcessSurfaceDensity as _ESDFixed
+            except ImportError:
+                try:
+                    from esr.esd_fixed import ExcessSurfaceDensity as _ESDFixed
+                except ImportError:
+                    import os as _os
+                    _root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+                    if _root not in sys.path:
+                        sys.path.insert(0, _root)
+                    from esd_fixed import ExcessSurfaceDensity as _ESDFixed
+            self._esd_fixed = _ESDFixed
 
         cov_matrix = np.load(cov_file)
         self.cov_matrix = jnp.array(cov_matrix)
@@ -203,6 +225,9 @@ class WLLikelihood(Likelihood):
 
         # print(eq_numpy(0.5682318, 10.65178197, 18.75110151))
         # a = [-2, 1]
+        if self.integrator == 'sqrt':
+            kw = {} if self.num_points is None else {'num_points': self.num_points}
+            return self._esd_fixed.calculate(xvar, eq_numpy, params=tuple(a), **kw)
         eds = ExcessSurfaceDensity.calculate(xvar, eq_numpy, params=a, use_cliping=self.use_clipping)
         # print(eds)
         # sys.exit()
@@ -255,10 +280,10 @@ class WLLikelihood(Likelihood):
             #     return (x - mean)**2/(2*std**2)
 
             residuals = ypred - yvar
-            # jax.debug.print('residuals {residuals}', residuals=residuals)
-            # chi2 = residuals.T @ jnp.linalg.solve(self.cov_matrix, residuals)
-            y = solve_triangular(self.L_factor, residuals, lower=True)
-            # y = solve_triangular(cov, residuals, lower=True)
+            # a 2-D cov is a lower Cholesky factor (e.g. one cluster's, in the global/local code):
+            # use it; anything else (e.g. a 1-D yerr) falls back to the factor of the whole data file
+            L_use = cov if (cov is not None and jnp.ndim(cov) == 2) else self.L_factor
+            y = solve_triangular(L_use, residuals, lower=True)
             chi2 = jnp.sum(y**2)
             # jax.debug.print('chi2 {chi2}', chi2=chi2)
             nll = 0.5 * chi2

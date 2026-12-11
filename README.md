@@ -79,13 +79,61 @@ The scripts in `analysis/` and `notebooks/` are research scripts. Their input an
 paths are set near the top of each file and point at `data/` and `results/` folders.
 Edit them to match where your data and fit outputs are.
 
+## CLASH pipeline
+
+The CLASH analysis runs in this order. The scripts in `scripts/clash/` run from the
+repository root; the scripts in `analysis/` run from `analysis/` and write their results
+to folders inside it (`results_final/`, …).
+
+1. **ESR on each cluster** (on a computing cluster, MPI): `scripts/clash/esr_WL_CLASH.py`,
+   complexities 1–10, with the data in `data/CLASH_fixed_cosmo/`. Copy the outputs
+   (`output_WL_<cluster>/`) to `analysis/verify_screen_glamdring/output/`, then
+   `analysis/build_original_glamdring_ranking.py` ranks all functions over the 20 clusters
+   (`results_original_glamdring/`).
+2. **Re-runs at N = 5000 on the sqrt(r) grid** of the top 300 functions and the standard
+   profiles: `scripts/clash/run_verify_clash.py` (one job per cluster and complexity:
+   `scripts/clash/submit_verify.sh`); `analysis/make_profiles_library.py` builds the
+   profile library. Outputs go to `analysis/verify_glamdring/`.
+3. **Local re-optimisation and checks** (`analysis/reproduce_all.sh`, zsh): multi-start
+   re-optimisation (`reopt_top.py`, `overnight.py`, `deep_screen.py`, `percomp_extend.py`),
+   1000-restart certification (`certify.py`, `certify_likelihood.py`), adaptive-quadrature
+   checks (`quad_verify.py`, `rescore_gridart.py`, `likelihood_front.py`) and recomputed code
+   lengths (`codelen_lite.py`). The quadrature steps need `quadax`.
+4. **Final table**: `check_top300.py` → `rerun_nll_from_files.py` → `build_final_results.py`
+   → `results_final/final_ranking_all_functions.csv`. Duplicates are functions with the same
+   −log L (to 2 decimals) as a better-ranked function.
+5. **Global/local parameters**: `make_combined_clash_data.py` (combined data and covariance),
+   `glamdring_global_local.sh` or `submit_global_local.sh` (stages of
+   `fit_mixed_params_clash.py`, bookkeeping in `gl_stages.py`), then `global_local_final.py`
+   and `build_combined_global_local.py`.
+6. **One universal profile vs mixtures**: `mixture_global_final.py`.
+7. **Masses**: `make_mass_inputs_final.py` → `calculate_M200_best_funcs_final.py` →
+   `final_mass_plot_final.py`, `mass_table_final.py`.
+8. **Paper tables and figures**: `paper_rankings.py`, `pareto_plot_final.py`,
+   `paper_data_figure.py`, `paper_profile_figure.py`, `paper_extra_figures.py`,
+   `profile_shapes_clash_hsc.py`.
+9. **Library of the best CLASH functions for HSC and SPARC**: `make_clash_best_library.py`,
+   `add_rho_rs_best100.py`. `radius_scale_best100.py` also needs `check_radius_scale.py`
+   from the SPARC analysis.
+
+The fixed-grid integrator with validity checks is `esr/fitting/esd_fixed.py` (a copy of
+`analysis/esd_fixed.py`); `WLLikelihood(..., integrator='sqrt', num_points=5000)` uses it.
+
 ## Data
 
-The cluster lensing data are **not included**, in line with the papers' data-availability
-statements; they are available on reasonable request. For CLASH, each cluster's input is
-a text file with three rows (radii `R`, `ΔΣ`, and its uncertainty), plus a covariance
-matrix file. `analysis/cluster_names.txt` and `cluster_redshifts.txt` list the CLASH
-clusters used.
+**CLASH**: `data/CLASH_fixed_cosmo/` has the excess surface density profiles of the 20
+CLASH clusters, derived from the weak-lensing measurements of
+[Umetsu et al. (2014, ApJ, 795, 163)](https://arxiv.org/abs/1404.1375) for a flat ΛCDM
+cosmology with Ω_m = 0.27, Ω_Λ = 0.73 and H₀ = 70 km s⁻¹ Mpc⁻¹. For each cluster,
+`<cluster>_ESD.txt` has three rows (radius `R` in Mpc, `ΔΣ`, and its uncertainty),
+`<cluster>_ESD.csv` has the same values as columns, and `<cluster>_cov_matrix.npy` is the
+covariance matrix. `all_clash_esd.txt` and `all_clash_cov_matrix.npy` combine all clusters
+(written by `analysis/make_combined_clash_data.py`). If you use these data, please cite
+Umetsu et al. (2014). `analysis/cluster_names.txt` and `cluster_redshifts.txt` list the
+clusters.
+
+**HSC-XXL**: the HSC lensing data are not included; they are available on reasonable
+request.
 
 ## Credits
 
