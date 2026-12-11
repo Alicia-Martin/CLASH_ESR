@@ -1,14 +1,14 @@
 cff-version: 1.2.0
-message: "If you use this software, please cite the paper below and ESR (Bartlett, Desmond & Ferreira 2023)."
-title: "ESR_weak: Exhaustive Symbolic Regression of dark-matter halo profiles from weak lensing"
+message: "If you use this software, please cite the CLASH paper (in preparation), the paper below and ESR (Bartlett, Desmond & Ferreira 2023)."
+title: "CLASH_ESR: Exhaustive Symbolic Regression of the dark-matter halo profiles of CLASH clusters"
 authors:
   - family-names: Martín
     given-names: Alicia
     affiliation: "Department of Physics, University of Oxford"
-repository-code: "https://github.com/Alicia-Martin/ESR_weak"
+repository-code: "https://github.com/Alicia-Martin/CLASH_ESR"
 license: MIT
-version: 1.0.0
-date-released: 2026-10-06
+version: 2.0.0
+date-released: 2026-12-11
 keywords:
   - weak lensing
   - dark matter

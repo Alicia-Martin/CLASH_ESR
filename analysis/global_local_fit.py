@@ -1,4 +1,4 @@
-"""Joint global/local fits (fit_mixed_params.py convention), on the jitted CLASH likelihood.
+"""Joint global/local fits (fit_mixed_params_clash.py convention), on the jitted CLASH likelihood.
 
 A function with parameter subset S declared GLOBAL: S is shared by all 20 clusters, the
 other ("local") params are fitted per cluster, all jointly.

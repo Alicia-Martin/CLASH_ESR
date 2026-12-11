@@ -222,7 +222,7 @@ def extrapolation_fraction(fcn_i, params, delta, rho_c, r_min, R_data_min, r_max
     mostly built from radii the WL data actually probed, or mostly extrapolation of the
     fitted shape below the data? Independent of whether r_min itself has converged --
     even a numerically well-converged M200 can be almost entirely extrapolated if the
-    function's scale sits below the data (see calculate_M200_nfw_parallel.py). NaN if
+    function's scale sits below the data. NaN if
     M200 has no crossing."""
     params = np.asarray(params, dtype=float)
     r_vals = np.logspace(np.log10(r_min), np.log10(r_max), n_grid)
@@ -1195,7 +1195,7 @@ for i, cluster_name in enumerate(clusters_for_this_core):
             # (histograms are plotted separately from the cached .npz, see plot_M200_histograms)
 
         # -------- M200 robustness: is the mass a measurement or an extrapolation artifact? --------
-        # Two SEPARATE questions (see calculate_M200_nfw_parallel.py for the fuller writeup):
+        # Two SEPARATE questions:
         # (1) Numerics: has the integral converged at r_min_prod? Tested against a decade
         #     deeper, both already below this function's own scale by construction of
         #     find_converged_r_min -- should read ~0 dex now, function-agnostically.

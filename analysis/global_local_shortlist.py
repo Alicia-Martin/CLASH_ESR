@@ -2,7 +2,7 @@
 re-optimised converged per-cluster fits. Replaces get_global_local.py's estimate, which used
 the stored (unreliable) Deltas and only the codelen side.
 
-Convention (fit_mixed_params.py): global params are shared by all clusters and encoded ONCE,
+Convention (fit_mixed_params_clash.py): global params are shared by all clusters and encoded ONCE,
 with Delta = sqrt(12)/sqrt(sum_clusters Fisher); local params are encoded per cluster.
 DL = total -logL + codelen + aifeyn.
 
