@@ -1004,7 +1004,8 @@ def process_function(fn, index_tuple, comp, data_file, cov_file, run_name, basis
 
     # Initialize the likelihood for this process
     likelihood = WLLikelihood(data_file, cov_file, run_name, data_dir=None, fn_set='core_maths', keep_nans=True,
-                              integrator='sqrt', num_points=NUM_POINTS)
+                              integrator='sqrt', num_points=NUM_POINTS,
+                              reduced_shear=False)   # plain Delta Sigma, as the fits this starts from; get_pred gets one cluster's radii at a time
     likelihood.warm_params = WARM.get((fn, comp))
     likelihood.aifeyn_esr = AIFEYN.get((fn, comp))
 

@@ -672,7 +672,7 @@ for i, cluster_name in enumerate(clusters_for_this_core):
     #read data
     z = galaxy_redshifts[names.index(cluster_name)]
 
-    likelihood = WLLikelihood(f'esr/data_CLASH/' + str(cluster_name) + '_ESD.txt', 'esr/data_CLASH/' + str(cluster_name) + '_cov_matrix.npy', f'WL_CLASH{cluster_name}', data_dir=None, fn_set='core_maths')
+    likelihood = WLLikelihood(f'esr/data_CLASH/' + str(cluster_name) + '_ESD.txt', 'esr/data_CLASH/' + str(cluster_name) + '_cov_matrix.npy', f'WL_CLASH{cluster_name}', data_dir=None, fn_set='core_maths', reduced_shear=False)   # plain Delta Sigma, as the fits this starts from
     # funcs, DL, Prel, params, delta, negloglike, comp = read_data(cluster_name)
 
     # Path to the cached MCMC results for this cluster

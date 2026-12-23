@@ -110,6 +110,12 @@ to folders inside it (`results_final/`, …).
 The fixed-grid integrator with validity checks is `esr/fitting/esd_fixed.py` (a copy of
 `analysis/esd_fixed.py`); `WLLikelihood(..., integrator='sqrt', num_points=5000)` uses it.
 
+**Reduced shear.** `WLLikelihood` models the reduced shear by default, with Σ integrated to 10 Mpc. The results in
+`results_final/` were made with plain ΔΣ: pass `reduced_shear=False` in steps 1 and 2 to reproduce them. Steps 3–7 still
+use plain ΔΣ (`esr_lite.py`, or `reduced_shear=False` in the script), so don't run them on reduced-shear fits. For
+reduced-shear screening, refits and rankings use [`analysis/reduced_shear/`](analysis/reduced_shear/README.md). Give
+reduced-shear runs a new `run_name`, so that they don't mix with or resume from plain ΔΣ outputs.
+
 ## Data
 
 **CLASH**: `data/CLASH_fixed_cosmo/` has the excess surface density profiles of the 20

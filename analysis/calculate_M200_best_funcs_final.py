@@ -955,7 +955,8 @@ for i, cluster_name in enumerate(clusters_for_this_core):
 
     likelihood = WLLikelihood(f'{DATA_DIR}/{cluster_name}_ESD.txt', f'{DATA_DIR}/{cluster_name}_cov_matrix.npy',
                               f'WL_CLASH{cluster_name}', data_dir=None, fn_set='core_maths',
-                              integrator='sqrt', num_points=NUM_POINTS)
+                              integrator='sqrt', num_points=NUM_POINTS,
+                              reduced_shear=False)   # plain Delta Sigma, as the fits this starts from
     # funcs, DL, Prel, params, delta, negloglike, comp = read_data(cluster_name)
 
     # Path to the cached MCMC results for this cluster

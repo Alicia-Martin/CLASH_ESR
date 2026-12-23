@@ -58,7 +58,7 @@ def load_lensing_factors(data_file, n_points, keep_nans=False, table=None):
 
 class WLLikelihood(Likelihood):
     def __init__(self, data_file, cov_file, run_name, data_dir=None, fn_set = 'core_maths', keep_nans = False, physicalize = False, use_clipping=False,
-                 integrator='esd', num_points=None, reduced_shear=False, lensing_table=None, sigma_r_max=None):
+                 integrator='esd', num_points=None, reduced_shear=True, lensing_table=None, sigma_r_max=10.0):
         """Likelihood class used to fit a function directly using a Gaussian likelihood
  
         # """
@@ -102,8 +102,9 @@ class WLLikelihood(Likelihood):
         # integrator='sqrt' : esd_fixed.ExcessSurfaceDensity (sqrt grid, CLASH results), num_points points
         self.integrator = integrator
         self.num_points = num_points
-        # reduced_shear=True: model the data as Sigma_crit * <g+> rather than Delta Sigma, with
-        # <g+> = <gamma+>/(1 - f_W <kappa>) (Umetsu et al. 2014, eq. 7); Sigma(R) runs to sigma_r_max
+        # reduced_shear=True (default): model the data as Sigma_crit * <g+> rather than Delta Sigma, with
+        # <g+> = <gamma+>/(1 - f_W <kappa>) (Umetsu et al. 2014, eq. 7); Sigma(R) runs to sigma_r_max Mpc
+        # (None: MAX_INTEGRATION_RADIUS of esd_fixed.py). reduced_shear=False: plain Delta Sigma
         self.reduced_shear = reduced_shear
         self.sigma_r_max = sigma_r_max
         if reduced_shear:

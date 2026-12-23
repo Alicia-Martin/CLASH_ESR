@@ -8,11 +8,13 @@ instead of plain ΔΣ. Σ_cr comes from the ESD/g_t ratio of each `data/CLASH_fi
 Umetsu et al. (2014), Table 3 (`data/CLASH_fixed_cosmo/umetsu2014_table3.csv`). Σ is integrated to 10 Mpc (`--rmax`).
 Fits with f_W Σ/Σ_cr ≥ 1, negative density or a pole are rejected.
 
-The same model is available in the likelihood class (off by default, so existing runs are unchanged):
+`WLLikelihood` uses the same model by default (`reduced_shear=True, sigma_r_max=10.0`). With the settings of these fits:
 
 ```python
-WLLikelihood(data_file, cov_file, run_name, integrator='sqrt', num_points=5000, reduced_shear=True, sigma_r_max=10.)
+WLLikelihood(data_file, cov_file, run_name, integrator='sqrt', num_points=5000)
 ```
+
+`reduced_shear=False` gives plain ΔΣ, as in the results in `results_final/`.
 
 ## Steps
 
