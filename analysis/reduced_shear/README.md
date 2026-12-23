@@ -29,14 +29,23 @@ python reduced_shear/select_band.py --screen 'out/tier1/c*/*.jsonl' --lo 0 --hi 
 python reduced_shear/tier2_dl.py --lib LIB --tasks out/band.txt --screen 'out/tier1/c{comp}/*.jsonl' --outdir out/tier2
 # 4. full-Hessian code lengths of the refitted functions (also one line per array task)
 python reduced_shear/det_score.py --src 'out/tier2/*.jsonl' --tasks out/band.txt --outdir out/det
-# 5. rankings: diagonal rule, then full Hessian. '-' = no label file. PREV is an earlier ranking to compare with
-python reduced_shear/rank_esr.py out/tier2 - PREV.csv out/ranking_diag
+# 5. drop constant densities
+mkdir -p out/tier2_nc && python reduced_shear/no_const.py out/tier2_nc/t2.jsonl out/tier2
+# 6. rankings: diagonal rule, then full Hessian (the main one). '-' = no label file. PREV is an earlier ranking to compare with
+python reduced_shear/rank_esr.py out/tier2_nc - PREV.csv out/ranking_diag
 python reduced_shear/rank_floor.py out/ranking_diag.csv out/ranking_full 25 out/det
+python reduced_shear/rank_table.py out/ranking_full.csv out/clash_ranking_reduced_shear.csv
 ```
 
 PREV.csv: `results_final/paper_tables/ranking_no_grid_no_nested_pow.csv` (its `rank`, `function` and `DL_final` columns are used).
 Functions are matched to PREV by exact expression, so reparametrised forms get no earlier rank unless a label file (comp,idx,label with
 label `prev#<rank>`) says so.
+`results_final/reduced_shear/clash_ranking_reduced_shear.csv` is the ranking made this way (`DL`: full Hessian; `DL_old_rule`: diagonal rule;
+`alicia_rank`, `alicia_DL`: the plain-shear ranking PREV, matched with a label file). Functions without a valid score come last, unranked.
+
+ΔΣ is blind to a constant density, so step 5 drops functions with an additive constant, and those that tend to a non-zero constant at large r
+for most parameter values, e.g. `(x + 1/x)/(a0 + a1*x)`.
+
 Create the output folders of steps 1 and 2 first. Steps 1, 3 and 4 skip functions already in their output file.
 
 With a characteristic density and radius, ρ(r) = ρ_s f(r/r_s), added only where f doesn't already have them:
@@ -51,8 +60,8 @@ Any number of workers can share one `--counter` file; each needs its own `--out`
 
 ## Code lengths
 
-- **Diagonal rule** (`DL_ESR` in `rank_esr.py`, `DL_diag` in `rank_floor.py`): Σ_i [log 2 + max(0, ½ log S_ii/12)], the rule used so far.
-- **Full Hessian** (`DL` in `rank_floor.py`): Σ_m [log 2 + max(0, ½ log λ_m/12)], λ_m the eigenvalues of S.
+- **Diagonal rule** (`DL_ESR` in `rank_esr.py`, `DL_diag` in `rank_floor.py`): Σ_i [log 2 + max(0, ½ log S_ii/12)], the rule used for the plain-shear results.
+- **Full Hessian** (`DL` in `rank_floor.py`, the ranking rule): Σ_m [log 2 + max(0, ½ log λ_m/12)], λ_m the eigenvalues of S.
 
 S_ij = θ_i θ_j ∂²(−ln L)/∂θ_i∂θ_j. `DL_ESR021` is the determinant rule of ESR v0.2.1, which has no minimum per direction.
 In `rank_esr.py`, `DL_new` is not the full Hessian: it is the diagonal rule at the fit with the lowest −ln L + code length.

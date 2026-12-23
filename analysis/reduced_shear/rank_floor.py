@@ -9,7 +9,11 @@ import csv, glob, json, os, sys
 import numpy as np
 np.seterr(all='ignore')
 groups, pre, nrows = sys.argv[1], sys.argv[2], int(sys.argv[3])
-R = {r['fn']: r for d in sys.argv[4:] for f in glob.glob(f'{d}/*.jsonl') for r in map(json.loads, open(f))}
+R = {}  # the same expression can occur at several complexities: keep every record
+for d in sys.argv[4:]:
+    for f in glob.glob(f'{d}/*.jsonl'):
+        for r in map(json.loads, open(f)):
+            R.setdefault(r['fn'], []).append(r)
 
 
 def flat(r):
@@ -24,8 +28,18 @@ def flat(r):
 
 
 rows = []
-for q in csv.DictReader(open(groups)):
-    F = [R[f] for f in q['forms'].split('; ') if f in R]
+G = []
+for q in csv.DictReader(open(groups)):  # groups that share an expression (fits of its duplicates differ) are one function
+    q['forms'] = list(dict.fromkeys(q['forms'].split('; ')))
+    for g in [g for g in G if set(g['forms']) & set(q['forms'])]:
+        G.remove(g)
+        q['forms'] = list(dict.fromkeys(g['forms'] + q['forms']))
+        q['DL_ESR'] = min(g['DL_ESR'], q['DL_ESR'], key=float)
+        if g['prev_rank'] and (not q['prev_rank'] or int(g['prev_rank']) < int(q['prev_rank'])):
+            q['prev_rank'], q['prev_DL'] = g['prev_rank'], g['prev_DL']
+    G.append(q)
+for q in G:
+    F = [r for f in q['forms'] for r in R.get(f, [])]
     if not F:
         continue
     b = {s: min(F, key=lambda r: r[s]['DL']) for s in ('flrsel', 'flrmin', 'detsel')}
@@ -35,7 +49,7 @@ for q in csv.DictReader(open(groups)):
                      DL=r['flrsel']['DL'], DL_min=b['flrmin']['flrmin']['DL'], DL_diag=float(q['DL_ESR']), DL_ESR021=b['detsel']['detsel']['DL'],
                      prev_rank=q['prev_rank'], prev_DL=q['prev_DL'], snapped=sum(c['status'] == 'snapped' for c in C),
                      invalid=sum(not np.isfinite(c['total']) for c in C), kappa0=flat(r), n_forms=len(F),
-                     spread=max(f['flrsel']['DL'] for f in F) - r['flrsel']['DL'], forms=q['forms']))
+                     spread=max(f['flrsel']['DL'] for f in F) - r['flrsel']['DL'], forms='; '.join(q['forms'])))
 rows.sort(key=lambda r: r['DL'])
 for s, t in (('DL_min', 'n_min'), ('DL_diag', 'n_diag'), ('DL_ESR021', 'n_ESR021')):
     for i, r in enumerate(sorted(rows, key=lambda r: r[s])):
@@ -53,7 +67,7 @@ with open(f'{pre}.md', 'w') as f:
         f.write(f"| {r['rank']} | `{esc(r['function'])}` | {r['comp']} | {r['nll']:.1f} | {r['codelen']:.1f} | {r['aifeyn']:.1f} | **{r['DL']:.1f}** | "
                 f"{r['DL_min']:.1f} ({r['n_min']}) | {r['DL_diag']:.1f} ({r['n_diag']}) | {r['DL_ESR021']:.1f} ({r['n_ESR021']}) | {r['kappa0'] or '–'} | {r['prev_rank'] or '–'} | "
                 f"{r['prev_DL'] or '–'} |\n")
-print(len(R), 'forms,', len(rows), 'functions; invalid', sum(r['invalid'] > 0 for r in rows))
+print(sum(map(len, R.values())), 'forms,', len(rows), 'functions; invalid', sum(r['invalid'] > 0 for r in rows))
 print(f"{'#':>3s} {'function':38s} {'nll':>6s} {'cl':>5s} {'DL':>6s} | {'min':>11s} {'diag':>11s} {'ESR021':>11s} | prev snap bad κ0 forms spread")
 for r in rows[:nrows]:
     print(f"{r['rank']:3d} {r['function']:38s} {r['nll']:6.1f} {r['codelen']:5.1f} {r['DL']:6.1f} | {r['DL_min']:6.1f} ({r['n_min']:2d}) {r['DL_diag']:6.1f} ({r['n_diag']:2d}) "
