@@ -26,9 +26,39 @@ except ImportError:
 
 
 
+def load_lensing_factors(data_file, n_points, keep_nans=False, table=None):
+    """Sigma_crit and f_W = <beta^2>/<beta>^2 at every data point, for the reduced-shear model.
+
+    Sigma_crit is ESD/g_t from <name>_ESD.csv: constant per cluster and equal to Sigma_crit(<beta>) of
+    Umetsu et al. (2014), Table 3. f_W is from that table (umetsu2014_table3.csv next to the data).
+    For all_clash_esd.txt the clusters follow cluster_names.txt, as in analysis/make_combined_clash_data.py.
+    """
+    import csv
+    import os
+    d, base = os.path.split(os.path.abspath(data_file))
+    table = table or os.path.join(d, 'umetsu2014_table3.csv')
+    fw = {r['cluster']: float(r['f_W']) for r in csv.DictReader(open(table))}
+    if base.endswith('_ESD.txt'):
+        names = [base[:-len('_ESD.txt')]]
+    else:
+        names = open(os.path.join(d, 'cluster_names.txt')).read().split()
+    scr, f = [], []
+    for n in names:
+        e = np.genfromtxt(os.path.join(d, f'{n}_ESD.csv'), delimiter=',', names=True)
+        m = np.ones(len(e), bool) if keep_nans else ~np.isnan(e['ESD'])
+        with np.errstate(divide='ignore', invalid='ignore'):
+            ratio = e['ESD'] / e['gt']
+        scr.append(np.full(m.sum(), np.median(ratio[np.isfinite(ratio)])))
+        f.append(np.full(m.sum(), fw[n]))
+    scr, f = np.concatenate(scr), np.concatenate(f)
+    if len(scr) != n_points:
+        raise ValueError(f'{data_file}: {len(scr)} lensing factors for {n_points} data points')
+    return jnp.array(scr), jnp.array(f)
+
+
 class WLLikelihood(Likelihood):
     def __init__(self, data_file, cov_file, run_name, data_dir=None, fn_set = 'core_maths', keep_nans = False, physicalize = False, use_clipping=False,
-                 integrator='esd', num_points=None):
+                 integrator='esd', num_points=None, reduced_shear=False, lensing_table=None, sigma_r_max=None):
         """Likelihood class used to fit a function directly using a Gaussian likelihood
  
         # """
@@ -72,20 +102,29 @@ class WLLikelihood(Likelihood):
         # integrator='sqrt' : esd_fixed.ExcessSurfaceDensity (sqrt grid, CLASH results), num_points points
         self.integrator = integrator
         self.num_points = num_points
-        if integrator == 'sqrt':
+        # reduced_shear=True: model the data as Sigma_crit * <g+> rather than Delta Sigma, with
+        # <g+> = <gamma+>/(1 - f_W <kappa>) (Umetsu et al. 2014, eq. 7); Sigma(R) runs to sigma_r_max
+        self.reduced_shear = reduced_shear
+        self.sigma_r_max = sigma_r_max
+        if reduced_shear:
+            self.sigma_crit, self.f_W = load_lensing_factors(data_file, len(self.xvar), keep_nans, lensing_table)
+        if integrator == 'sqrt' or reduced_shear:
             # esd_fixed.py may live in esr/fitting/, esr/ or the repository root
             try:
-                from esr.fitting.esd_fixed import ExcessSurfaceDensity as _ESDFixed
+                from esr.fitting import esd_fixed as _ef
             except ImportError:
                 try:
-                    from esr.esd_fixed import ExcessSurfaceDensity as _ESDFixed
+                    from esr import esd_fixed as _ef
                 except ImportError:
                     import os as _os
                     _root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
                     if _root not in sys.path:
                         sys.path.insert(0, _root)
-                    from esd_fixed import ExcessSurfaceDensity as _ESDFixed
-            self._esd_fixed = _ESDFixed
+                    import esd_fixed as _ef
+            self._esd_fixed = _ef.ExcessSurfaceDensity
+            self._surface_density = _ef.surface_density
+            if sigma_r_max is None:
+                self.sigma_r_max = _ef.MAX_INTEGRATION_RADIUS
 
         cov_matrix = np.load(cov_file)
         self.cov_matrix = jnp.array(cov_matrix)
@@ -225,14 +264,20 @@ class WLLikelihood(Likelihood):
 
         # print(eq_numpy(0.5682318, 10.65178197, 18.75110151))
         # a = [-2, 1]
+        kw = {} if self.num_points is None else {'num_points': self.num_points}
         if self.integrator == 'sqrt':
-            kw = {} if self.num_points is None else {'num_points': self.num_points}
-            return self._esd_fixed.calculate(xvar, eq_numpy, params=tuple(a), **kw)
-        eds = ExcessSurfaceDensity.calculate(xvar, eq_numpy, params=a, use_cliping=self.use_clipping)
-        # print(eds)
-        # sys.exit()
-        # jax.debug.print('{x}, {y}', x = eds, y=a)
-        return eds
+            eds = self._esd_fixed.calculate(xvar, eq_numpy, params=tuple(a), **kw)
+        else:
+            eds = ExcessSurfaceDensity.calculate(xvar, eq_numpy, params=a, use_cliping=self.use_clipping)
+        if not self.reduced_shear:
+            return eds
+        # the lensing factors are stored per data point, so a subset of the radii can't be matched
+        # to them (two clusters share the same radii)
+        if jnp.shape(xvar) != jnp.shape(self.xvar):
+            raise NotImplementedError('reduced_shear needs the full data vector of this likelihood')
+        sigma = self._surface_density(xvar, eq_numpy, params=tuple(a), r_max=self.sigma_r_max, **kw)
+        kappa = self.f_W * sigma / self.sigma_crit
+        return jnp.where(kappa < 1, eds / (1 - kappa), jnp.inf)
     
 
     def get_loss(self, eq_numpy, verbose=False, value='value_and_grad', **kwargs):

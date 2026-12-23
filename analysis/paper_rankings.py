@@ -1,6 +1,13 @@
 """Paper rankings of the final CLASH table, in two versions:
   no_grid               : GRID/REPRO functions removed
   no_grid_no_nested_pow : also functions with a pow(...) nested inside a pow(...) removed
+With --no-const, each version is also written with suffix _no_const: functions whose density has an additive
+constant term removed (HSC paper rule 2). The test is symbolic: rho is expanded and its x-independent additive
+part taken; any non-zero part (a free parameter such as a2, a combination such as a0*a2, or a fixed number such
+as the 1 in (a0 + a1/x + x)/x = 1 + a0/x + a1/x**2) counts. A constant has no effect on Delta Sigma in exact
+arithmetic, but the quadrature does not cancel it exactly, so a free constant multiplies a small R-dependent
+residual and can be tuned to fit noise. Profiles that only tend to a constant as a limit (e.g. a0/|a1|**(1/(x+1)))
+are not caught: they are not constant terms and do change Delta Sigma.
 In each, REPEATS of a better-ranked function are removed:
   (a) reparametrisation: the two functions describe exactly the same family of curves (checked
       numerically: each reproduces the other to 1e-6 relative accuracy at random parameter values,
@@ -11,12 +18,13 @@ Repeats are searched down to --depth (DL); below it every function is listed (no
 'checked' column is False. Literature profiles are given as Delta L(D) w.r.t. the best function (and
 the rank they would have in each version, for reference).
 
-  python paper_rankings.py [--depth 181]
+  python paper_rankings.py [--depth 181] [--no-const]
 Writes results_final/paper_tables/ranking_<version>.{csv,txt}, repeats_<version>.csv, table_<version>.tex
 """
 import argparse
 import math
 import os
+import signal
 import sys
 import warnings
 
@@ -49,6 +57,22 @@ A = sp.symbols('a0:5')
 R = np.geomspace(0.05, 5, 60)
 rng = np.random.default_rng(1)
 _fn = {}
+
+
+def has_const(f, timeout=20):
+    """True if rho = c + g(x) with c independent of x and c != 0 (see module docstring); None if sympy times out."""
+    def _alarm(*_):
+        raise TimeoutError
+    old = signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(timeout)
+    try:
+        e = sp.sympify(f, locals={'Abs': sp.Abs, 'pow': sp.Pow, 'x': X})
+        return sp.expand(e).as_independent(X, as_Add=True)[0] != 0
+    except TimeoutError:
+        return None
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
 
 
 def mk(f):
@@ -170,6 +194,8 @@ def write(name, t, rep, depth):
     keep['n_repeats_removed'] = [sum(1 for v in rep.values() if v[0] == i) for i in keep.index]
     cols = ['rank', 'function', 'comp', 'DL_final', 'delta_DL', 'negloglike', 'codelen', 'aifeyn', 'status',
             'source', 'nested_pow', 'repeats_checked', 'n_repeats_removed']
+    if 'const_term' in keep:
+        cols.insert(cols.index('nested_pow') + 1, 'const_term')
     keep[cols].to_csv(f'{OUT}/ranking_{name}.csv', index=False)
     rows = [[f'{r.rank:6d}', f'{r.DL_final:8.2f}', f'{r.delta_DL:7.2f}', f'{r.negloglike:8.2f}', f'{r.codelen:7.2f}',
              f'{r.aifeyn:6.2f}', f'{int(r.comp):3d}', f'{r.status:8s}', ('' if r.repeats_checked else '*'), r.function]
@@ -216,6 +242,8 @@ def tex(name, keep, prof, n=10):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--depth', type=float, default=181.0)
+    ap.add_argument('--no-const', action='store_true',
+                    help='also write every version with functions with an additive constant term removed (_no_const)')
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
     d = pd.read_csv(f'{HERE}/results_final/final_ranking_all_functions.csv', dtype={'rank_original': 'object'})
@@ -225,7 +253,16 @@ def main():
     print(f'{len(d)} functions without grid artefacts; per-cluster vectors ...', flush=True)
     V = per_cluster_vectors(d[d.DL_final <= a.depth])
     print(f'  {len(V)} re-run functions with per-cluster -logL', flush=True)
-    for name, t in (('no_grid', d), ('no_grid_no_nested_pow', d[~d.nested_pow])):
+    versions = [('no_grid', d), ('no_grid_no_nested_pow', d[~d.nested_pow])]
+    if a.no_const:
+        d['const_term'] = d.function.map(has_const)
+        unk = d.const_term.isna()
+        print(f'{int((d.const_term == True).sum())} functions with an additive constant term; '  # noqa: E712
+              f'{int(unk.sum())} undecided (sympy timeout, kept)', flush=True)
+        nc = d.const_term != True  # noqa: E712
+        versions = [(n, t.assign(const_term=d.const_term)) for n, t in versions]
+        versions += [('no_grid_no_const', d[nc]), ('no_grid_no_nested_pow_no_const', d[~d.nested_pow & nc])]
+    for name, t in versions:
         rep = dedup(t, V, a.depth)
         keep, rr, prof = write(name, t, rep, a.depth)
         tex(name, keep, prof)

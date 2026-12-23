@@ -169,6 +169,24 @@ class ExcessSurfaceDensityFixed:
         ).esd()
 
 
+def surface_density(radii, density_func, params=(), num_points=DEFAULT_NUM_POINTS, r_max=MAX_INTEGRATION_RADIUS):
+    """Sigma(R) = 2 * integral_R^r_max rho(r) r / sqrt(r^2 - R^2) dr, for the reduced-shear model.
+
+    With r = R cosh(u): Sigma(R) = 2R * integral rho(R cosh u) cosh(u) du over u in [0, arccosh(r_max/R)].
+    The substitution removes the r = R singularity, and uniform u is uniform in log r at large r.
+    Unlike Delta Sigma, Sigma needs rho to fall faster than 1/r, and for slow tails it depends on r_max
+    (rho = r^-1.5 at R = 1: 4.84, 5.12, 5.20 for r_max = 1e2, 1e3, 1e4). Returns inf where the density
+    is negative, infinite or NaN on the grid.
+    """
+    R = np.atleast_1d(radii)
+    u = np.linspace(0.0, 1.0, num_points)[:, None] * np.arccosh(r_max / R)[None, :]
+    rhos = np.atleast_1d(density_func(R[None, :] * np.cosh(u), *params))
+    sigma = 2 * R * trapz_(rhos * np.cosh(u), axis=0, dx=np.gradient(u, axis=0))
+    below = np.any(rhos < -1e-8)
+    bad = np.logical_or(below, np.logical_or(np.any(np.isinf(rhos)), np.any(np.isnan(rhos))))
+    return np.where(bad, np.full_like(R, np.inf), sigma)
+
+
 # Drop-in alias matching the original class name, for minimal-diff swapping into
 # WL_likelihood_CLASH.py / WL_likelihood.py (`from esd_fixed import ExcessSurfaceDensity`).
 ExcessSurfaceDensity = ExcessSurfaceDensityFixed
